@@ -66,10 +66,6 @@ class PodcastDetailsFragment : AbsMainActivityFragment(R.layout.fragment_podcast
     private var filter = EpisodeFilter.ALL
     private var allEpisodes: List<EpisodeEntity> = emptyList()
 
-    /** What's actually bound to the adapter right now (post filter/sort) -- playEpisode() needs
-     * this, not allEpisodes, so the queue position matches what the user tapped. */
-    private var displayedEpisodes: List<EpisodeEntity> = emptyList()
-
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         _binding = FragmentPodcastDetailsBinding.bind(view)
@@ -133,7 +129,6 @@ class PodcastDetailsFragment : AbsMainActivityFragment(R.layout.fragment_podcast
         } else {
             episodes.sortedBy { it.pubDate }
         }
-        displayedEpisodes = episodes
         episodeAdapter.submitList(episodes)
     }
 
@@ -174,14 +169,13 @@ class PodcastDetailsFragment : AbsMainActivityFragment(R.layout.fragment_podcast
         )
     }
 
+    /** Queues just this episode, like every other single-episode play action in Podcasts (see
+     * "The 3 actions everywhere" in docs/PODCAST_DESIGN.md), not the whole displayed list. */
     private fun playEpisode(episode: EpisodeEntity) {
         val podcast = viewModel.podcast.value ?: return
-        val episodes = displayedEpisodes
-        val startPosition = episodes.indexOf(episode).coerceAtLeast(0)
-        val queue = episodes.map { it.toSong(podcast) }
 
         resumeSeeker.arm(episode)
-        MusicPlayerRemote.openQueue(queue, startPosition, true)
+        MusicPlayerRemote.openQueue(listOf(episode.toSong(podcast)), 0, true)
         viewLifecycleOwner.lifecycleScope.activateVideoIfPreferred(episode, podcast)
     }
 
