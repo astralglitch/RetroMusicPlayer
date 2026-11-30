@@ -374,8 +374,13 @@ Automate the Inbox step: "episodes from X -> Listen Later", "over 2 h -> Long li
   `RetroExoPlayer`'s next-track preload correct.
 
 ### Build stages
-1. **Next Up + item sources** (both worlds). Fixes Play-next ordering; base for the rest.
-2. **Queue history**: archive on replace, Previous queue action, Recent queues screen.
+1. **Next Up** (both worlds). Fixes Play-next ordering. Built 2026-11-23 on
+   `feat/next-up-queue`: `MusicService.addSongsToNextUp` keeps Play-nexts as a run after the
+   current song (tracked by object identity on inserted copies), kept together when shuffle
+   is turned on; in-memory only, so a restored queue has no Next Up.
+2. **Queue history + sources**: record what each queue (and item) was started from, archive
+   on replace, Previous queue action, Recent queues screen. (Sources moved here from stage 1:
+   history is the first thing that needs them, to label saved queues.)
 3. **Per-world live queues**: each world keeps and restores its own queue and position.
 4. **Podcast playlists**: rename in UI, Listen Later, order modes incl. Rotate shows,
    played-episode behaviour + Remove played, play / next / last for a whole playlist.

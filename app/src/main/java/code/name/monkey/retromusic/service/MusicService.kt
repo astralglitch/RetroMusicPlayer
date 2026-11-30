@@ -131,6 +131,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.java.KoinJavaComponent.get
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.Objects
 import java.util.Random
 
@@ -227,6 +229,24 @@ class MusicService : MediaBrowserServiceCompat(),
 
     @JvmField
     var playingQueue = ArrayList<Song>()
+
+    /**
+     * "Next Up" (Finamp-style): songs added with Play next that haven't started yet. They form
+     * a run directly after the current song in [playingQueue]; each new Play next is appended
+     * to the end of that run, so several Play-nexts play in the order they were added. Tracked
+     * by object identity (inserted songs are fresh copies, see [addSongsToNextUp]) so moving,
+     * removing or shuffling queue items needs no extra bookkeeping. A song leaves Next Up when
+     * it becomes the current song (META_CHANGED). In-memory only: a restored queue has none.
+     */
+    private val nextUpSongs: MutableSet<Song> =
+        Collections.synchronizedSet(Collections.newSetFromMap(IdentityHashMap()))
+
+    /** Index in [playingQueue] just past the Next Up run that follows the current song. */
+    private fun nextUpEnd(): Int {
+        var index = getPosition() + 1
+        while (index < playingQueue.size && playingQueue[index] in nextUpSongs) index++
+        return index
+    }
 
     private var playerHandler: Handler? = null
 
@@ -513,6 +533,48 @@ class MusicService : MediaBrowserServiceCompat(),
         notifyChange(QUEUE_CHANGED)
     }
 
+    /**
+     * Play next: appends [songs] to the end of Next Up (after the current song and any earlier
+     * Play-nexts). In the unshuffled order they go right after the current song too, so turning
+     * shuffle off keeps them next.
+     */
+    fun addSongsToNextUp(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        val copies = songs.map { it.queueCopy() }
+        val insertIndex = nextUpEnd()
+        val originalIndex = if (getShuffleMode() == SHUFFLE_MODE_NONE) {
+            // Unshuffled, both lists must stay index-aligned (removeSong/moveSong rely on it).
+            insertIndex
+        } else {
+            originalNextUpEnd()
+        }
+        playingQueue.addAll(insertIndex, copies)
+        originalPlayingQueue.addAll(originalIndex, copies)
+        nextUpSongs.addAll(copies)
+        notifyChange(QUEUE_CHANGED)
+    }
+
+    /** [nextUpEnd]'s counterpart in [originalPlayingQueue] while shuffled. Falls back to equality:
+     * a restored queue holds different Song objects in each list. */
+    private fun originalNextUpEnd(): Int {
+        val current = currentSong
+        var index = originalPlayingQueue.indexOfFirst { it === current }
+        if (index < 0) index = originalPlayingQueue.indexOf(current)
+        if (index < 0) return originalPlayingQueue.size
+        index++
+        while (index < originalPlayingQueue.size && originalPlayingQueue[index] in nextUpSongs) index++
+        return index
+    }
+
+    /** A distinct copy, so identity-based Next Up tracking can't tag another queue entry. */
+    private fun Song.queueCopy() = Song(
+        id = id, title = title, trackNumber = trackNumber, year = year, duration = duration,
+        data = data, dateModified = dateModified, albumId = albumId, albumName = albumName,
+        artistId = artistId, artistName = artistName, composer = composer,
+        albumArtist = albumArtist, artworkUrl = artworkUrl, videoUrl = videoUrl,
+        videoSourceUrl = videoSourceUrl
+    )
+
     fun addSongs(songs: List<Song>?) {
         playingQueue.addAll(songs!!)
         originalPlayingQueue.addAll(songs)
@@ -528,6 +590,7 @@ class MusicService : MediaBrowserServiceCompat(),
     }
 
     fun clearQueue() {
+        nextUpSongs.clear()
         playingQueue.clear()
         originalPlayingQueue.clear()
         setPosition(-1)
@@ -638,8 +701,16 @@ class MusicService : MediaBrowserServiceCompat(),
         when (shuffleMode) {
             SHUFFLE_MODE_SHUFFLE -> {
                 this.shuffleMode = shuffleMode
+                // Keep Next Up right after the current song instead of shuffling it away.
+                val pendingNextUp = if (getPosition() >= 0) {
+                    playingQueue.subList(getPosition() + 1, nextUpEnd()).toList()
+                } else {
+                    emptyList()
+                }
+                playingQueue.removeAll { song -> pendingNextUp.any { it === song } }
                 makeShuffleList(playingQueue, getPosition())
                 position = 0
+                if (playingQueue.isNotEmpty()) playingQueue.addAll(1, pendingNextUp)
             }
 
             SHUFFLE_MODE_NONE -> {
@@ -879,6 +950,7 @@ class MusicService : MediaBrowserServiceCompat(),
         if (!playingQueue.isNullOrEmpty()
             && startPosition >= 0 && startPosition < playingQueue.size
         ) {
+            nextUpSongs.clear()
             // it is important to copy the playing queue here first as we might add/remove songs later
             originalPlayingQueue = ArrayList(playingQueue)
             this.playingQueue = ArrayList(originalPlayingQueue)
@@ -1330,6 +1402,8 @@ class MusicService : MediaBrowserServiceCompat(),
             }
 
             META_CHANGED -> {
+                // The current song is playing now, so it's no longer "up next".
+                nextUpSongs.remove(currentSong)
                 // We must call updateMediaSessionPlaybackState after the load of album art is completed
                 // if we are loading it or it won't be updated in the notification
                 updateMediaSessionMetaData {
