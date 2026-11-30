@@ -309,7 +309,7 @@ object MusicPlayerRemote : KoinComponent {
     fun playNext(song: Song): Boolean {
         if (musicService != null) {
             if (playingQueue.isNotEmpty()) {
-                musicService?.addSong(position + 1, song)
+                musicService?.addSongsToNextUp(listOf(song))
             } else {
                 val queue = ArrayList<Song>()
                 queue.add(song)
@@ -325,7 +325,7 @@ object MusicPlayerRemote : KoinComponent {
     fun playNext(songs: List<Song>): Boolean {
         if (musicService != null) {
             if (playingQueue.isNotEmpty()) {
-                musicService?.addSongs(position + 1, songs)
+                musicService?.addSongsToNextUp(songs)
             } else {
                 openQueue(songs, 0, false)
             }
